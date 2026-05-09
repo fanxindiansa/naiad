@@ -1,0 +1,720 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>立体路径闭合区域演示</title>
+  <style>
+    :root {
+      --bg: #f7f8fb;
+      --ink: #1f2933;
+      --muted: #667485;
+      --line: #d8dee7;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+      letter-spacing: 0;
+    }
+
+    header {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      line-height: 1.25;
+    }
+
+    .hint {
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .mode-controls {
+      display: inline-flex;
+      gap: 6px;
+    }
+
+    button {
+      height: 34px;
+      padding: 0 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--ink);
+      cursor: pointer;
+      font: inherit;
+      font-size: 13px;
+    }
+
+    button:hover {
+      background: #f3f6f9;
+    }
+
+    button.active {
+      border-color: #d64b4b;
+      background: #fff1f1;
+      color: #b73636;
+    }
+
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      background: #fbfcfe;
+      cursor: grab;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>立体路径闭合区域演示</h1>
+      <div class="hint">拖拽空白处旋转视角，滚轮缩放，Shift+拖拽平移；按住 C-L 任一点可移动。顶部按钮可切换正向、反向或同时显示，视角可旋转到完全俯视。</div>
+    </div>
+    <div class="toolbar">
+      <button id="showcase" type="button">展示模式：关</button>
+      <button id="reset" type="button">重置</button>
+      <span class="mode-controls" aria-label="遍历模式">
+        <button class="mode-btn active" type="button" data-range-mode="both">都有</button>
+        <button class="mode-btn" type="button" data-range-mode="forward">正向</button>
+        <button class="mode-btn" type="button" data-range-mode="reverse">反向</button>
+      </span>
+    </div>
+  </header>
+
+  <canvas id="scene" tabindex="0" aria-label="立体路径闭合区域演示"></canvas>
+
+  <script>
+    const State = {
+      canvas: document.getElementById("scene"),
+      resetBtn: document.getElementById("reset"),
+      showcaseBtn: document.getElementById("showcase"),
+      modeButtons: Array.from(document.querySelectorAll(".mode-btn")),
+      ctx: null,
+      rangeMode: "both",
+      camera: {
+        target: { x: 4, y: 5, z: 2.6 },
+        azimuth: -2.35,
+        elevation: 0.46,
+        zoom: 56
+      },
+      drag: {
+        active: false,
+        pointName: null,
+        lastX: 0,
+        lastY: 0
+      },
+      showcase: {
+        active: false,
+        frame: null
+      },
+      colors: {
+        red: "#d64b4b",
+        blue: "#2569c7",
+        black: "#1d2630",
+        grid: "#e2e7ee",
+        axisX: "#cc4545",
+        axisY: "#2f955f",
+        axisZ: "#316fd0",
+        gray: "#8996a6",
+        forwardFill: "rgba(235, 110, 100, 0.18)",
+        forwardStroke: "rgba(205, 70, 60, 0.46)",
+        reverseFill: "rgba(90, 170, 235, 0.16)",
+        reverseStroke: "rgba(60, 130, 205, 0.42)"
+      },
+      points: {
+        O: { x: 0, y: 8, z: 5 },
+        A: { x: 0, y: 0, z: 5 },
+        B: { x: 8, y: 0, z: 2 },
+        C: { x: 8, y: 6, z: 0 },
+        D: { x: 6.6, y: 6, z: 0 },
+        E: { x: 5.2, y: 6, z: 0 },
+        F: { x: 3.8, y: 6, z: 0 },
+        G: { x: 2.4, y: 6, z: 0 },
+        H: { x: 1, y: 6, z: 0 },
+        I: { x: 1, y: 4, z: 0 },
+        J: { x: 2.7, y: 4, z: 0 },
+        K: { x: 4.3, y: 4, z: 0 },
+        L: { x: 6, y: 4, z: 0 }
+      },
+      initialPoints: null,
+      bluePath: ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"],
+      redPath: ["A", "O", "S1", "S2", "S3", "L"],
+      movablePoints: ["C", "D", "E", "F", "G", "H", "I", "J", "K", "L"],
+      stairPoints: {
+        S1: { x: 0, y: 10, z: 0 },
+        S2: { x: 6, y: 10, z: 0 },
+        S3: { x: 6, y: 4, z: 0 }
+      },
+      frameEdges: [
+        [{ x: 0, y: 0, z: 0 }, { x: 8, y: 0, z: 0 }],
+        [{ x: 8, y: 0, z: 0 }, { x: 8, y: 10, z: 0 }],
+        [{ x: 8, y: 10, z: 0 }, { x: 0, y: 10, z: 0 }],
+        [{ x: 0, y: 10, z: 0 }, { x: 0, y: 0, z: 0 }],
+        [{ x: 0, y: 0, z: 0 }, { x: 0, y: 10, z: 0 }],
+        [{ x: 8, y: 0, z: 0 }, { x: 8, y: 10, z: 0 }],
+        [{ x: 0, y: 10, z: 0 }, { x: 8, y: 10, z: 0 }]
+      ]
+    };
+
+    const Vector = {
+      sub(a, b) {
+        return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+      },
+      dot(a, b) {
+        return a.x * b.x + a.y * b.y + a.z * b.z;
+      },
+      cross(a, b) {
+        return {
+          x: a.y * b.z - a.z * b.y,
+          y: a.z * b.x - a.x * b.z,
+          z: a.x * b.y - a.y * b.x
+        };
+      },
+      length(v) {
+        return Math.hypot(v.x, v.y, v.z);
+      },
+      normalize(v) {
+        const len = Vector.length(v) || 1;
+        return { x: v.x / len, y: v.y / len, z: v.z / len };
+      }
+    };
+
+    const Camera = {
+      basis() {
+        const { target, azimuth, elevation } = State.camera;
+        const radius = 18;
+        const camera = {
+          x: target.x + radius * Math.cos(elevation) * Math.cos(azimuth),
+          y: target.y + radius * Math.cos(elevation) * Math.sin(azimuth),
+          z: target.z + radius * Math.sin(elevation)
+        };
+        const forward = Vector.normalize(Vector.sub(target, camera));
+        let rightVector = Vector.cross(forward, { x: 0, y: 0, z: 1 });
+        if (Vector.length(rightVector) < 0.0001) {
+          rightVector = { x: -Math.sin(azimuth), y: Math.cos(azimuth), z: 0 };
+        }
+        const right = Vector.normalize(rightVector);
+        const up = Vector.normalize(Vector.cross(right, forward));
+        return { camera, forward, right, up };
+      },
+      project(point) {
+        const basis = Camera.basis();
+        const rel = Vector.sub(point, basis.camera);
+        const sx = Vector.dot(rel, basis.right);
+        const sy = Vector.dot(rel, basis.up);
+        return {
+          x: window.innerWidth * 0.52 + sx * State.camera.zoom,
+          y: window.innerHeight * 0.58 - sy * State.camera.zoom,
+          depth: Vector.dot(rel, basis.forward)
+        };
+      },
+      screenDeltaToGround(dx, dy) {
+        const basis = Camera.basis();
+        return {
+          x: (basis.right.x * dx - basis.up.x * dy) / State.camera.zoom,
+          y: (basis.right.y * dx - basis.up.y * dy) / State.camera.zoom
+        };
+      },
+      reset() {
+        State.camera.azimuth = -2.35;
+        State.camera.elevation = 0.46;
+        State.camera.zoom = 56;
+        State.camera.target.x = 4;
+        State.camera.target.y = 5;
+        State.camera.target.z = 2.6;
+      }
+    };
+
+    const PathModel = {
+      updateStairs() {
+        const o = State.points.O;
+        const l = State.points.L;
+        const midZ = o.z + (l.z - o.z) / 2;
+        State.stairPoints.S1.x = o.x;
+        State.stairPoints.S1.y = o.y;
+        State.stairPoints.S1.z = midZ;
+        State.stairPoints.S2.x = o.x + (l.x - o.x) / 2;
+        State.stairPoints.S2.y = o.y + (l.y - o.y) / 2;
+        State.stairPoints.S2.z = midZ;
+        State.stairPoints.S3.x = State.stairPoints.S2.x;
+        State.stairPoints.S3.y = State.stairPoints.S2.y;
+        State.stairPoints.S3.z = l.z;
+      },
+      point(name) {
+        return State.points[name] || State.stairPoints[name];
+      },
+      forwardLoop() {
+        PathModel.updateStairs();
+        const p = State.points;
+        const s = State.stairPoints;
+        return [p.A, p.B, p.C, p.D, p.E, p.F, p.G, p.H, p.I, p.J, p.K, p.L, s.S3, s.S2, s.S1, p.O, p.A];
+      },
+      reverseLoop() {
+        const source = PathModel.forwardLoop();
+        return [source[0], ...source.slice(1, -1).reverse(), source[0]];
+      }
+    };
+
+    const Geometry = {
+      samePoint3D(a, b) {
+        return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 0.0001;
+      },
+      pointOnSegmentProjectionT(point, a, b) {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq < 0.0001) return null;
+        const cross = (point.x - a.x) * dy - (point.y - a.y) * dx;
+        if (Math.abs(cross) > 0.0001) return null;
+        const t = ((point.x - a.x) * dx + (point.y - a.y) * dy) / lenSq;
+        return t >= -0.0001 && t <= 1.0001 ? t : null;
+      },
+      segmentIntersection3D(a, b, c, d) {
+        const abFlat = Math.hypot(b.x - a.x, b.y - a.y) < 0.0001;
+        const cdFlat = Math.hypot(d.x - c.x, d.y - c.y) < 0.0001;
+
+        if (abFlat && cdFlat) {
+          if (Math.hypot(a.x - c.x, a.y - c.y) >= 0.0001) return null;
+          const low = Math.max(Math.min(a.z, b.z), Math.min(c.z, d.z));
+          const high = Math.min(Math.max(a.z, b.z), Math.max(c.z, d.z));
+          if (low > high + 0.0001) return null;
+          const z = low;
+          const t = Math.abs(b.z - a.z) < 0.0001 ? 0 : (z - a.z) / (b.z - a.z);
+          const u = Math.abs(d.z - c.z) < 0.0001 ? 0 : (z - c.z) / (d.z - c.z);
+          return { t, u, point: { x: a.x, y: a.y, z } };
+        }
+
+        if (abFlat) {
+          const u = Geometry.pointOnSegmentProjectionT(a, c, d);
+          if (u === null) return null;
+          const zOnCD = c.z + (d.z - c.z) * u;
+          if (zOnCD < Math.min(a.z, b.z) - 0.0001 || zOnCD > Math.max(a.z, b.z) + 0.0001) return null;
+          const t = Math.abs(b.z - a.z) < 0.0001 ? 0 : (zOnCD - a.z) / (b.z - a.z);
+          return { t, u, point: { x: a.x, y: a.y, z: zOnCD } };
+        }
+
+        if (cdFlat) {
+          const t = Geometry.pointOnSegmentProjectionT(c, a, b);
+          if (t === null) return null;
+          const zOnAB = a.z + (b.z - a.z) * t;
+          if (zOnAB < Math.min(c.z, d.z) - 0.0001 || zOnAB > Math.max(c.z, d.z) + 0.0001) return null;
+          const u = Math.abs(d.z - c.z) < 0.0001 ? 0 : (zOnAB - c.z) / (d.z - c.z);
+          return { t, u, point: { x: c.x, y: c.y, z: zOnAB } };
+        }
+
+        const r = { x: b.x - a.x, y: b.y - a.y };
+        const s = { x: d.x - c.x, y: d.y - c.y };
+        const denom = r.x * s.y - r.y * s.x;
+        if (Math.abs(denom) < 0.0001) return null;
+        const q = { x: c.x - a.x, y: c.y - a.y };
+        const t = (q.x * s.y - q.y * s.x) / denom;
+        const u = (q.x * r.y - q.y * r.x) / denom;
+        if (t < -0.0001 || t > 1.0001 || u < -0.0001 || u > 1.0001) return null;
+        const zOnAB = a.z + (b.z - a.z) * t;
+        const zOnCD = c.z + (d.z - c.z) * u;
+        if (Math.abs(zOnAB - zOnCD) > 0.0001) return null;
+        return {
+          t,
+          u,
+          point: { x: a.x + r.x * t, y: a.y + r.y * t, z: zOnAB }
+        };
+      },
+      projectedArea(polygon) {
+        let area = 0;
+        for (let i = 0; i < polygon.length; i++) {
+          const a = polygon[i];
+          const b = polygon[(i + 1) % polygon.length];
+          area += a.x * b.y - b.x * a.y;
+        }
+        return area / 2;
+      },
+      pointInProjectedPolygon(point, polygon) {
+        let inside = false;
+        for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+          const a = polygon[i];
+          const b = polygon[j];
+          if ((a.y > point.y) !== (b.y > point.y)) {
+            const x = ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x;
+            if (point.x < x) inside = !inside;
+          }
+        }
+        return inside;
+      },
+      makeRegion(polygon) {
+        const zValues = polygon.map((point) => point.z);
+        const topZ = Math.max(...zValues) + 1;
+        const bottomZ = Math.min(...zValues) - 1;
+        return {
+          polygon,
+          topZ,
+          bottomZ,
+          contains(point) {
+            return point.z >= bottomZ - 0.0001 &&
+              point.z <= topZ + 0.0001 &&
+              Geometry.pointInProjectedPolygon(point, polygon);
+          }
+        };
+      },
+      closedRegions(source) {
+        const active = [source[0]];
+        const regions = [];
+
+        for (let i = 1; i < source.length; i++) {
+          let segmentStart = active[active.length - 1];
+          const segmentEnd = source[i];
+          let guard = 0;
+
+          while (guard++ < 16) {
+            let best = null;
+            for (let j = 0; j < active.length - 2; j++) {
+              const hit = Geometry.segmentIntersection3D(segmentStart, segmentEnd, active[j], active[j + 1]);
+              if (!hit || hit.t <= 0.0001) continue;
+              if (i === source.length - 1 && Geometry.samePoint3D(hit.point, source[0])) continue;
+              if (!best || hit.t < best.hit.t) best = { hit, segmentIndex: j };
+            }
+
+            if (!best) {
+              active.push(segmentEnd);
+              break;
+            }
+
+            const hitPoint = best.hit.point;
+            const loop = [hitPoint, ...active.slice(best.segmentIndex + 1)];
+            if (loop.length >= 3 && Math.abs(Geometry.projectedArea(loop)) > 0.0001) {
+              regions.push(Geometry.makeRegion(loop));
+            }
+
+            active.splice(best.segmentIndex + 1);
+            active.push(hitPoint);
+            segmentStart = hitPoint;
+            if (best.hit.t >= 0.9999) break;
+          }
+        }
+
+        const residual = active.filter((point, index) => index === 0 || !Geometry.samePoint3D(point, active[index - 1]));
+        if (residual.length > 1 && Geometry.samePoint3D(residual[0], residual[residual.length - 1])) residual.pop();
+        if (residual.length >= 3 && Math.abs(Geometry.projectedArea(residual)) > 0.0001) {
+          regions.push(Geometry.makeRegion(residual));
+        }
+        return regions;
+      }
+    };
+
+    const Renderer = {
+      resize() {
+        const dpr = window.devicePixelRatio || 1;
+        State.canvas.width = Math.floor(window.innerWidth * dpr);
+        State.canvas.height = Math.floor(window.innerHeight * dpr);
+        State.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        Renderer.draw();
+      },
+      line(a, b, color, width = 2, dash = []) {
+        const pa = Camera.project(a);
+        const pb = Camera.project(b);
+        State.ctx.save();
+        State.ctx.strokeStyle = color;
+        State.ctx.lineWidth = width;
+        State.ctx.lineCap = "round";
+        State.ctx.lineJoin = "round";
+        State.ctx.setLineDash(dash);
+        State.ctx.beginPath();
+        State.ctx.moveTo(pa.x, pa.y);
+        State.ctx.lineTo(pb.x, pb.y);
+        State.ctx.stroke();
+        State.ctx.restore();
+      },
+      path(names, color, width) {
+        State.ctx.save();
+        State.ctx.strokeStyle = color;
+        State.ctx.lineWidth = width;
+        State.ctx.lineCap = "round";
+        State.ctx.lineJoin = "round";
+        State.ctx.beginPath();
+        names.forEach((name, index) => {
+          const q = Camera.project(PathModel.point(name));
+          if (index === 0) State.ctx.moveTo(q.x, q.y);
+          else State.ctx.lineTo(q.x, q.y);
+        });
+        State.ctx.stroke();
+        State.ctx.restore();
+      },
+      arrow(a, b, color, width = 2.4) {
+        Renderer.line(a, b, color, width);
+        const pa = Camera.project(a);
+        const pb = Camera.project(b);
+        const angle = Math.atan2(pb.y - pa.y, pb.x - pa.x);
+        const size = 10;
+        State.ctx.save();
+        State.ctx.fillStyle = color;
+        State.ctx.beginPath();
+        State.ctx.moveTo(pb.x, pb.y);
+        State.ctx.lineTo(pb.x - size * Math.cos(angle) + 5 * Math.sin(angle), pb.y - size * Math.sin(angle) - 5 * Math.cos(angle));
+        State.ctx.lineTo(pb.x - size * Math.cos(angle) - 5 * Math.sin(angle), pb.y - size * Math.sin(angle) + 5 * Math.cos(angle));
+        State.ctx.closePath();
+        State.ctx.fill();
+        State.ctx.restore();
+      },
+      label(text, point, color = State.colors.black) {
+        const q = Camera.project(point);
+        State.ctx.save();
+        State.ctx.font = "700 15px Microsoft YaHei, Arial, sans-serif";
+        State.ctx.fillStyle = "rgba(255,255,255,0.86)";
+        State.ctx.fillRect(q.x + 7, q.y - 20, State.ctx.measureText(text).width + 11, 22);
+        State.ctx.fillStyle = color;
+        State.ctx.fillText(text, q.x + 12, q.y - 4);
+        State.ctx.restore();
+      },
+      point(name, color) {
+        const point = State.points[name];
+        const q = Camera.project(point);
+        State.ctx.save();
+        State.ctx.fillStyle = color;
+        State.ctx.strokeStyle = "#ffffff";
+        State.ctx.lineWidth = 2;
+        State.ctx.beginPath();
+        State.ctx.arc(q.x, q.y, 5, 0, Math.PI * 2);
+        State.ctx.fill();
+        State.ctx.stroke();
+        State.ctx.restore();
+        Renderer.label(name, point, color);
+      },
+      grid() {
+        for (let x = 0; x <= 8; x++) Renderer.line({ x, y: 0, z: 0 }, { x, y: 10, z: 0 }, State.colors.grid, 1);
+        for (let y = 0; y <= 10; y++) Renderer.line({ x: 0, y, z: 0 }, { x: 8, y, z: 0 }, State.colors.grid, 1);
+        Renderer.arrow({ x: 0, y: 0, z: 0 }, { x: 9, y: 0, z: 0 }, State.colors.axisX, 2.2);
+        Renderer.arrow({ x: 0, y: 0, z: 0 }, { x: 0, y: 11, z: 0 }, State.colors.axisY, 2.2);
+        Renderer.arrow({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 6 }, State.colors.axisZ, 2.2);
+        Renderer.label("x", { x: 9.2, y: 0, z: 0 }, State.colors.axisX);
+        Renderer.label("y", { x: 0, y: 11.2, z: 0 }, State.colors.axisY);
+        Renderer.label("z 高度", { x: 0, y: 0, z: 6.2 }, State.colors.axisZ);
+      },
+      projectionHelpers() {
+        PathModel.updateStairs();
+        ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "O"].forEach((name) => {
+          const point = State.points[name];
+          Renderer.line(point, { x: point.x, y: point.y, z: 0 }, State.colors.gray, 1.3, [5, 6]);
+        });
+        Renderer.line({ x: State.points.O.x, y: State.points.O.y, z: 0 }, { x: State.points.L.x, y: State.points.L.y, z: 0 }, State.colors.red, 1.4, [6, 5]);
+        Renderer.line(State.points.O, State.points.L, State.colors.red, 1.6, [8, 7]);
+        Renderer.line({ x: State.points.C.x, y: State.points.C.y, z: 0 }, { x: State.points.H.x, y: State.points.H.y, z: 0 }, State.colors.blue, 1.2, [6, 5]);
+      },
+      cylinder(region, fillColor, strokeColor) {
+        const vertices = [
+          ...region.polygon.map((point) => ({ ...point, z: region.bottomZ })),
+          ...region.polygon.map((point) => ({ ...point, z: region.topZ }))
+        ];
+        const projected = vertices.map((vertex) => Camera.project(vertex));
+        const n = region.polygon.length;
+
+        State.ctx.fillStyle = fillColor;
+        State.ctx.strokeStyle = strokeColor;
+        State.ctx.lineWidth = 0.5;
+
+        Renderer.polygon(projected.slice(0, n), true);
+        Renderer.polygon(projected.slice(n), true);
+        for (let i = 0; i < n; i++) {
+          const next = (i + 1) % n;
+          Renderer.polygon([projected[i], projected[next], projected[n + next], projected[n + i]], false);
+        }
+      },
+      polygon(points, evenOdd) {
+        State.ctx.beginPath();
+        State.ctx.moveTo(points[0].x, points[0].y);
+        for (let i = 1; i < points.length; i++) State.ctx.lineTo(points[i].x, points[i].y);
+        State.ctx.closePath();
+        State.ctx.fill(evenOdd ? "evenodd" : "nonzero");
+        State.ctx.stroke();
+      },
+      ranges() {
+        if (State.rangeMode === "forward" || State.rangeMode === "both") {
+          Geometry.closedRegions(PathModel.forwardLoop()).forEach((region) => {
+            Renderer.cylinder(region, State.colors.forwardFill, State.colors.forwardStroke);
+          });
+        }
+        if (State.rangeMode === "reverse" || State.rangeMode === "both") {
+          Geometry.closedRegions(PathModel.reverseLoop()).forEach((region) => {
+            Renderer.cylinder(region, State.colors.reverseFill, State.colors.reverseStroke);
+          });
+        }
+      },
+      draw() {
+        State.ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+        Renderer.grid();
+        State.frameEdges.forEach(([a, b]) => Renderer.line(a, b, "rgba(29,38,48,0.48)", 1.5));
+
+        PathModel.updateStairs();
+        Renderer.path(State.bluePath, State.colors.blue, 4);
+        Renderer.path(State.redPath, State.colors.red, 4);
+        Renderer.arrow(State.points.A, State.points.O, State.colors.red, 3);
+        Renderer.arrow(State.stairPoints.S3, State.points.L, State.colors.red, 3);
+        Renderer.ranges();
+        State.bluePath.forEach((name) => Renderer.point(name, State.colors.blue));
+        Renderer.point("O", State.colors.red);
+      }
+    };
+
+    const Interaction = {
+      hitPoint(name, sx, sy, radius = 13) {
+        const q = Camera.project(State.points[name]);
+        return Math.hypot(q.x - sx, q.y - sy) <= radius;
+      },
+      hitMovablePoint(sx, sy) {
+        for (let i = State.movablePoints.length - 1; i >= 0; i--) {
+          const name = State.movablePoints[i];
+          if (Interaction.hitPoint(name, sx, sy)) return name;
+        }
+        return null;
+      },
+      setShowcase(on) {
+        State.showcase.active = on;
+        State.showcaseBtn.textContent = `展示模式：${on ? "开" : "关"}`;
+        State.showcaseBtn.classList.toggle("active", on);
+        State.drag.active = false;
+        State.drag.pointName = null;
+        State.canvas.style.cursor = on ? "default" : "";
+        if (on) {
+          let last = performance.now();
+          const step = (now) => {
+            if (!State.showcase.active) return;
+            const dt = Math.min(40, now - last);
+            last = now;
+            State.camera.azimuth -= dt * 0.00032;
+            Renderer.draw();
+            State.showcase.frame = requestAnimationFrame(step);
+          };
+          State.showcase.frame = requestAnimationFrame(step);
+        } else if (State.showcase.frame) {
+          cancelAnimationFrame(State.showcase.frame);
+          State.showcase.frame = null;
+          Renderer.draw();
+        }
+      },
+      setRangeMode(mode) {
+        State.rangeMode = mode;
+        State.modeButtons.forEach((button) => button.classList.toggle("active", button.dataset.rangeMode === mode));
+        Renderer.draw();
+      },
+      resetAll() {
+        Object.keys(State.initialPoints).forEach((name) => {
+          State.points[name].x = State.initialPoints[name].x;
+          State.points[name].y = State.initialPoints[name].y;
+          State.points[name].z = State.initialPoints[name].z;
+        });
+        Camera.reset();
+        Interaction.setRangeMode("both");
+        Interaction.setShowcase(false);
+        State.drag.active = false;
+        State.drag.pointName = null;
+        Renderer.draw();
+      },
+      bind() {
+        State.canvas.addEventListener("pointerdown", (event) => {
+          if (State.showcase.active) return;
+          State.canvas.focus();
+          State.drag.active = true;
+          State.drag.pointName = Interaction.hitMovablePoint(event.clientX, event.clientY);
+          State.canvas.style.cursor = State.drag.pointName ? "grabbing" : "";
+          State.drag.lastX = event.clientX;
+          State.drag.lastY = event.clientY;
+          State.canvas.setPointerCapture(event.pointerId);
+        });
+
+        State.canvas.addEventListener("pointermove", (event) => {
+          if (State.showcase.active || !State.drag.active) return;
+          const dx = event.clientX - State.drag.lastX;
+          const dy = event.clientY - State.drag.lastY;
+          State.drag.lastX = event.clientX;
+          State.drag.lastY = event.clientY;
+
+          if (State.drag.pointName) {
+            const delta = Camera.screenDeltaToGround(dx, dy);
+            State.points[State.drag.pointName].x += delta.x;
+            State.points[State.drag.pointName].y += delta.y;
+          } else if (event.shiftKey) {
+            const basis = Camera.basis();
+            const scale = 1 / State.camera.zoom;
+            State.camera.target.x -= (basis.right.x * dx - basis.up.x * dy) * scale;
+            State.camera.target.y -= (basis.right.y * dx - basis.up.y * dy) * scale;
+            State.camera.target.z -= (basis.right.z * dx - basis.up.z * dy) * scale;
+          } else {
+            State.camera.azimuth -= dx * 0.008;
+            State.camera.elevation = Math.max(-0.18, Math.min(Math.PI / 2, State.camera.elevation + dy * 0.006));
+          }
+          Renderer.draw();
+        });
+
+        State.canvas.addEventListener("pointerup", () => {
+          if (State.showcase.active) return;
+          State.drag.active = false;
+          State.drag.pointName = null;
+          State.canvas.style.cursor = "";
+        });
+
+        State.canvas.addEventListener("pointermove", (event) => {
+          if (State.showcase.active || State.drag.active) return;
+          State.canvas.style.cursor = Interaction.hitMovablePoint(event.clientX, event.clientY) ? "grab" : "";
+        });
+
+        State.canvas.addEventListener("wheel", (event) => {
+          event.preventDefault();
+          if (State.showcase.active) return;
+          State.camera.zoom = Math.max(30, Math.min(145, State.camera.zoom * (event.deltaY > 0 ? 0.92 : 1.08)));
+          Renderer.draw();
+        }, { passive: false });
+
+        State.modeButtons.forEach((button) => {
+          button.addEventListener("click", () => Interaction.setRangeMode(button.dataset.rangeMode));
+        });
+        State.showcaseBtn.addEventListener("click", () => Interaction.setShowcase(!State.showcase.active));
+        State.resetBtn.addEventListener("click", Interaction.resetAll);
+        window.addEventListener("resize", Renderer.resize);
+      }
+    };
+
+    function init() {
+      State.ctx = State.canvas.getContext("2d");
+      State.initialPoints = JSON.parse(JSON.stringify(State.points));
+      Interaction.bind();
+      Renderer.resize();
+    }
+
+    init();
+  </script>
+</body>
+</html>
